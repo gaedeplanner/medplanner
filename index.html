@@ -5101,15 +5101,15 @@ function calHistMap(){
   });
   // ESQUECIDAS: era para um dia que já passou, não foi feito e o "passar para frente"
   // remarcou. Fica em vermelho no dia original, dizendo para qual dia foi.
-  const miss=(orig,to,text,tag,id)=>{if(!orig||orig>=T||!to||to<=orig)return;(m[orig]=m[orig]||[]).push({id:'miss_'+id,text,done:false,miss:true,tag,to});};
+  const miss=(orig,to,text,tag,id,src)=>{if(!orig||orig>=T||!to||to<=orig)return;(m[orig]=m[orig]||[]).push({id:'miss_'+id,text,done:false,miss:true,tag,to,orig,src});};
   get().topics.forEach(t=>{
     const nome=`${t.semana||''} · ${t.ap||''}`;
-    if(!t.aula){if(t.dataOrig)miss(t.dataOrig,t.data,nome,'Aula nova',t.id+'_aula');return;}
+    if(!t.aula){if(t.dataOrig)miss(t.dataOrig,t.data,nome,'Aula nova',t.id+'_aula',{tid:t.id,k:'aula'});return;}
     const k=!t.qpos?'qpos':(REV_SEQ.find(s=>!t[s.k])||{}).k;
-    if(k&&t.reag&&t.reag.k===k&&t.reag.orig){const i=nextRevInfo(t);if(i&&!i.done)miss(t.reag.orig,i.date,nome,REV_NOME[k],t.id+'_'+k);}
+    if(k&&t.reag&&t.reag.k===k&&t.reag.orig){const i=nextRevInfo(t);if(i&&!i.done)miss(t.reag.orig,i.date,nome,REV_NOME[k],t.id+'_'+k,{tid:t.id,k});}
   });
   const ev=getCal();
-  Object.keys(ev).forEach(ds=>(ev[ds]||[]).forEach(x=>{if(!x.done&&!x.auto&&x.origFrom)miss(x.origFrom,ds,x.text,'Tarefa',x.id);}));
+  Object.keys(ev).forEach(ds=>(ev[ds]||[]).forEach(x=>{if(!x.done&&!x.auto&&x.origFrom)miss(x.origFrom,ds,x.text,'Tarefa',x.id,{cid:x.id});}));
   return m;
 }
 // esquecidas primeiro (para o vermelho aparecer mesmo com o dia cheio)
@@ -5122,6 +5122,28 @@ function calIrPara(ds){
   const ov=document.getElementById('day-overlay');
   if(ov&&ov.classList.contains('open')){openDayModal(ds);return;}
   const[y,mo,d]=ds.split('-').map(Number);calCursor=new Date(y,mo-1,d);renderCalendar();
+}
+// "Fiz neste dia": conclui a esquecida com a data do dia original (que já passou).
+// Revisão/questões/aula → marca no Cronograma com essa data (a próxima revisão conta dela).
+// Tarefa sua → volta para o dia original, já concluída.
+function calFeitoNoDia(missId,ds){
+  const it=(calHistMap()[ds]||[]).find(x=>x.id===missId);if(!it||!it.src)return;
+  const s=it.src,o=it.orig;let msg;
+  if(s.cid){
+    const ev=getCal();const arr=ev[it.to]||[];const i=arr.findIndex(x=>x.id===s.cid);if(i<0)return;
+    const task=arr.splice(i,1)[0];if(!arr.length)delete ev[it.to];
+    delete task.origFrom;delete task.movedFrom;task.done=true;
+    (ev[o]=ev[o]||[]).push(task);setCal(ev);msg='Tarefa concluída em '+fmtD(o);
+  }else{
+    const t=get().topics.find(x=>x.id===s.tid);if(!t)return;
+    const p=s.k==='aula'?{aula:true,data:o,dataOrig:null}:s.k==='qpos'?{qpos:true,qposAt:o,reag:null}:{[s.k]:true,[s.k+'At']:o,reag:null};
+    const upd={...t,...p};p.pt=autoNextTask(upd);
+    updT(t.id,p);syncRevToCalendar(upd);
+    const i=nextRevInfo(upd);
+    msg=(s.k==='aula'?'Aula marcada como vista':s.k==='qpos'?'Questões concluídas':REV_NOME[s.k]+' concluída')+' em '+fmtD(o)+(i&&!i.done&&i.date?' · próxima: '+fmtD(i.date):'');
+  }
+  toast('✔ '+msg,'ok',4500);
+  refreshDayUI();
 }
 
 // ── REORGANIZAR ATRASADOS + ROTINA DA SEMANA ──────────────────
@@ -5329,9 +5351,9 @@ function calTaskRowHTML(t){
   if(t.miss){
     const DW=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
     return`<div class="day-task-row miss-task">
-      <button class="day-miss-btn" onclick="calIrPara('${t.to}')" title="Abrir o dia ${fmtD(t.to)}">Ir para ${fmtD(t.to).slice(0,5)} →</button>
+      <button class="day-done-btn" onclick="calFeitoNoDia('${t.id}','${t.orig}')" title="Marca como feita em ${fmtD(t.orig)}">✓ Fiz neste dia</button>
       <span class="day-task-text">${escapeHtml(t.text)}<small class="day-task-sub miss">⚠ ${escapeHtml(t.tag)} esquecida · remarcada para ${DW[dsDow(t.to)]}, ${fmtD(t.to)}${t.to<today()?' (ainda atrasada)':t.to===today()?' (hoje)':''}</small></span>
-      <span class="day-task-auto miss">ESQUECIDA</span>
+      <button class="day-miss-btn" onclick="calIrPara('${t.to}')" title="Abrir o dia ${fmtD(t.to)}">Ir para ${fmtD(t.to).slice(0,5)} →</button>
     </div>`;
   }
   let sub='',late=false;
