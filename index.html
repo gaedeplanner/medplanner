@@ -1790,6 +1790,18 @@ body.sb-collapsed .sidebar-user-text,body.sb-collapsed .sidebar-user-chev{displa
 .cal-day-ok{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:5px;border-radius:50%;background:var(--green);color:#fff;font-size:10px;font-weight:800;vertical-align:middle}
 .day-task-row.hist{opacity:.85}
 .day-task-row.hist .day-done-btn{cursor:default}
+/* esquecido fica em VERMELHO no dia original, com a data para onde foi remarcado */
+.cal-task-pill.miss{background:var(--red)!important;color:#fff!important;font-weight:700;box-shadow:0 2px 6px rgba(220,38,38,.3)}
+.cal-task-pill.miss b{font-weight:800;white-space:nowrap}
+.cal-task-pill.miss{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.3}
+.cal-day.missed,.cal-week-col.missed{border:2px solid var(--red)!important;background:color-mix(in srgb,var(--red) 9%,var(--s1))!important}
+.cal-day.missed .cal-day-num,.cal-week-col.missed .cal-week-date{color:var(--red)!important;font-weight:800}
+.day-task-row.miss-task{border-left:4px solid var(--red);background:color-mix(in srgb,var(--red) 11%,var(--s2))}
+.day-task-sub.miss{color:var(--red);font-weight:700}
+.day-task-sub.late{color:var(--red);font-weight:600}
+.day-miss-btn{flex-shrink:0;border:1.5px solid var(--red);background:var(--red);color:#fff;font:inherit;font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;cursor:pointer;white-space:nowrap}
+.day-miss-btn:hover{filter:brightness(1.1)}
+.day-task-auto.miss{color:var(--red);font-weight:800}
 .prova-btn{background:linear-gradient(120deg,#7c3aed,#c026d3);color:#fff;border:0;font-weight:700;box-shadow:0 6px 16px rgba(124,58,237,.3)}
 .prova-btn:hover{filter:brightness(1.08);color:#fff}
 .provas-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-bottom:16px}
@@ -5087,10 +5099,30 @@ function calHistMap(){
     if(t.qpos)add(t.qposAt,t,'Questões','qpos');
     REV_SEQ.forEach(s=>{if(t[s.k])add(t[s.k+'At'],t,REV_NOME[s.k],s.k);});
   });
+  // ESQUECIDAS: era para um dia que já passou, não foi feito e o "passar para frente"
+  // remarcou. Fica em vermelho no dia original, dizendo para qual dia foi.
+  const miss=(orig,to,text,tag,id)=>{if(!orig||orig>=T||!to||to<=orig)return;(m[orig]=m[orig]||[]).push({id:'miss_'+id,text,done:false,miss:true,tag,to});};
+  get().topics.forEach(t=>{
+    const nome=`${t.semana||''} · ${t.ap||''}`;
+    if(!t.aula){if(t.dataOrig)miss(t.dataOrig,t.data,nome,'Aula nova',t.id+'_aula');return;}
+    const k=!t.qpos?'qpos':(REV_SEQ.find(s=>!t[s.k])||{}).k;
+    if(k&&t.reag&&t.reag.k===k&&t.reag.orig){const i=nextRevInfo(t);if(i&&!i.done)miss(t.reag.orig,i.date,nome,REV_NOME[k],t.id+'_'+k);}
+  });
+  const ev=getCal();
+  Object.keys(ev).forEach(ds=>(ev[ds]||[]).forEach(x=>{if(!x.done&&!x.auto&&x.origFrom)miss(x.origFrom,ds,x.text,'Tarefa',x.id);}));
   return m;
 }
-const calTasksDia=(ev,hm,ds)=>[...(ev[ds]||[]),...(hm[ds]||[])];
-const calPillHTML=(t,i)=>`<div class="cal-task-pill ${CP[i%5]} ${t.done?'done':''}">${t.done?'✓ ':''}${escapeHtml(t.hist?t.tag+' · '+t.text:t.text)}</div>`;
+// esquecidas primeiro (para o vermelho aparecer mesmo com o dia cheio)
+const calTasksDia=(ev,hm,ds)=>{const h=hm[ds]||[];return[...h.filter(x=>x.miss),...(ev[ds]||[]),...h.filter(x=>!x.miss)];};
+const calPillHTML=(t,i)=>t.miss
+  ?`<div class="cal-task-pill miss" title="Esquecida · remarcada para ${fmtD(t.to)}">⚠ <b>→ ${fmtD(t.to).slice(0,5)}</b> · ${escapeHtml(t.tag+' · '+t.text)}</div>`
+  :`<div class="cal-task-pill ${CP[i%5]} ${t.done?'done':''}">${t.done?'✓ ':''}${escapeHtml(t.hist?t.tag+' · '+t.text:t.text)}</div>`;
+// "Ir para o dia" da tarefa esquecida: abre o dia para onde ela foi remarcada
+function calIrPara(ds){
+  const ov=document.getElementById('day-overlay');
+  if(ov&&ov.classList.contains('open')){openDayModal(ds);return;}
+  const[y,mo,d]=ds.split('-').map(Number);calCursor=new Date(y,mo-1,d);renderCalendar();
+}
 
 // ── REORGANIZAR ATRASADOS + ROTINA DA SEMANA ──────────────────
 // Espalha o que está atrasado (tarefas do calendário, questões, revisões e aulas não vistas)
@@ -5213,7 +5245,7 @@ function reorgMove(plan){
   plan.filter(x=>x.tipo==='cal').forEach(x=>{const arr=ev[x.from]||[];const i=arr.findIndex(y=>y.id===x.id);if(i<0)return;const task=arr.splice(i,1)[0];if(!arr.length)delete ev[x.from];(ev[x.to]=ev[x.to]||[]).push({...task,movedFrom:x.from,origFrom:task.origFrom||x.from});});
   setCal(ev);
   const d=get();const now=new Date().toISOString();
-  plan.forEach(x=>{if(x.tipo==='cal')return;const t=d.topics.find(y=>y.id===x.id);if(!t)return;if(x.tipo==='aula')t.data=x.to;else t.reag={k:x.k,date:x.to,orig:(t.reag&&t.reag.k===x.k&&t.reag.orig)||x.from||null};t.updatedAt=now;});
+  plan.forEach(x=>{if(x.tipo==='cal')return;const t=d.topics.find(y=>y.id===x.id);if(!t)return;if(x.tipo==='aula'){if(!t.dataOrig)t.dataOrig=t.data;t.data=x.to;}else t.reag={k:x.k,date:x.to,orig:(t.reag&&t.reag.k===x.k&&t.reag.orig)||x.from||null};t.updatedAt=now;});
   set(d);
   syncAllRevToCalendar();
 }
@@ -5294,19 +5326,27 @@ function calTaskRowHTML(t){
       <span class="day-task-text done">${escapeHtml(t.text)}<small class="day-task-sub">📚 ${escapeHtml(t.tag)} · feita neste dia</small></span>
       <span class="day-task-auto">FEITA</span>
     </div>`;
-  let sub='';
+  if(t.miss){
+    const DW=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
+    return`<div class="day-task-row miss-task">
+      <button class="day-miss-btn" onclick="calIrPara('${t.to}')" title="Abrir o dia ${fmtD(t.to)}">Ir para ${fmtD(t.to).slice(0,5)} →</button>
+      <span class="day-task-text">${escapeHtml(t.text)}<small class="day-task-sub miss">⚠ ${escapeHtml(t.tag)} esquecida · remarcada para ${DW[dsDow(t.to)]}, ${fmtD(t.to)}${t.to<today()?' (ainda atrasada)':t.to===today()?' (hoje)':''}</small></span>
+      <span class="day-task-auto miss">ESQUECIDA</span>
+    </div>`;
+  }
+  let sub='',late=false;
   if(t.auto){
     const tp=get().topics.find(x=>'rev_'+x.id===t.id);
     if(tp){const k=!tp.aula?'aula':!tp.qpos?'qpos':(REV_SEQ.find(s=>!tp[s.k])||{}).k;
       sub=k==='aula'?'Aula nova':(REV_NOME[k]||'');
-      const o=tp.reag&&tp.reag.orig;if(o&&o<calActiveDay)sub+=` · ↻ era para ${fmtD(o)}`;}
-  }else if(t.origFrom&&!t.done)sub=`↻ veio de ${fmtD(t.origFrom)}`;
+      const o=k==='aula'?tp.dataOrig:(tp.reag&&tp.reag.k===k&&tp.reag.orig);if(o&&o<calActiveDay){sub+=` · ↻ esquecida em ${fmtD(o)}`;late=true;}}
+  }else if(t.origFrom&&!t.done){sub=`↻ esquecida em ${fmtD(t.origFrom)}`;late=true;}
   const btn=t.auto
     ?`<button class="day-done-btn" onclick="calConcluirAuto('${t.id.slice(4)}')">✓ Concluir</button>`
     :`<button class="day-done-btn${t.done?' on':''}" onclick="toggleCalTask('${t.id}')">${t.done?'✓ Concluída':'✓ Concluir'}</button>`;
   return`<div class="day-task-row${t.auto?' auto-task':''}${t.done?' is-done':''}">
       ${btn}
-      <span class="day-task-text${t.done?' done':''}">${escapeHtml(t.auto?t.text.replace('📚 ',''):t.text)}${sub?`<small class="day-task-sub">${t.auto?'📚 ':''}${escapeHtml(sub)}</small>`:''}</span>
+      <span class="day-task-text${t.done?' done':''}">${escapeHtml(t.auto?t.text.replace('📚 ',''):t.text)}${sub?`<small class="day-task-sub${late?' late':''}">${t.auto?'📚 ':''}${escapeHtml(sub)}</small>`:''}</span>
       ${t.auto?'<span class="day-task-auto">AUTO</span>':`<button class="day-task-del" onclick="delCalTask('${t.id}')" title="Remover">×</button>`}
     </div>`;
 }
