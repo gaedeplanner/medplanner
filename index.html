@@ -5104,12 +5104,12 @@ function calHistMap(){
   const miss=(orig,to,text,tag,id,src)=>{if(!orig||orig>=T||!to||to<=orig)return;(m[orig]=m[orig]||[]).push({id:'miss_'+id,text,done:false,miss:true,tag,to,orig,src});};
   get().topics.forEach(t=>{
     const nome=`${t.semana||''} · ${t.ap||''}`;
-    if(!t.aula){if(t.dataOrig)miss(t.dataOrig,t.data,nome,'Aula nova',t.id+'_aula',{tid:t.id,k:'aula'});return;}
+    if(!t.aula){if(t.dataOrig)falhasDe(t.dataFalhas,t.dataOrig).forEach(o=>miss(o,t.data,nome,'Aula nova',t.id+'_aula',{tid:t.id,k:'aula'}));return;}
     const k=!t.qpos?'qpos':(REV_SEQ.find(s=>!t[s.k])||{}).k;
-    if(k&&t.reag&&t.reag.k===k&&t.reag.orig){const i=nextRevInfo(t);if(i&&!i.done)miss(t.reag.orig,i.date,nome,REV_NOME[k],t.id+'_'+k,{tid:t.id,k});}
+    if(k&&t.reag&&t.reag.k===k&&t.reag.orig){const i=nextRevInfo(t);if(i&&!i.done)falhasDe(t.reag.falhas,t.reag.orig).forEach(o=>miss(o,i.date,nome,REV_NOME[k],t.id+'_'+k,{tid:t.id,k}));}
   });
   const ev=getCal();
-  Object.keys(ev).forEach(ds=>(ev[ds]||[]).forEach(x=>{if(!x.done&&!x.auto&&x.origFrom)miss(x.origFrom,ds,x.text,'Tarefa',x.id,{cid:x.id});}));
+  Object.keys(ev).forEach(ds=>(ev[ds]||[]).forEach(x=>{if(!x.done&&!x.auto&&x.origFrom)falhasDe(x.falhas,x.origFrom,x.movedFrom).forEach(o=>miss(o,ds,x.text,'Tarefa',x.id,{cid:x.id}));}));
   return m;
 }
 // esquecidas primeiro (para o vermelho aparecer mesmo com o dia cheio)
@@ -5132,11 +5132,11 @@ function calFeitoNoDia(missId,ds){
   if(s.cid){
     const ev=getCal();const arr=ev[it.to]||[];const i=arr.findIndex(x=>x.id===s.cid);if(i<0)return;
     const task=arr.splice(i,1)[0];if(!arr.length)delete ev[it.to];
-    delete task.origFrom;delete task.movedFrom;task.done=true;
+    delete task.origFrom;delete task.movedFrom;delete task.falhas;task.done=true;
     (ev[o]=ev[o]||[]).push(task);setCal(ev);msg='Tarefa concluída em '+fmtD(o);
   }else{
     const t=get().topics.find(x=>x.id===s.tid);if(!t)return;
-    const p=s.k==='aula'?{aula:true,data:o,dataOrig:null}:s.k==='qpos'?{qpos:true,qposAt:o,reag:null}:{[s.k]:true,[s.k+'At']:o,reag:null};
+    const p=s.k==='aula'?{aula:true,data:o,dataOrig:null,dataFalhas:null}:s.k==='qpos'?{qpos:true,qposAt:o,reag:null}:{[s.k]:true,[s.k+'At']:o,reag:null};
     const upd={...t,...p};p.pt=autoNextTask(upd);
     updT(t.id,p);syncRevToCalendar(upd);
     const i=nextRevInfo(upd);
@@ -5262,12 +5262,14 @@ function reorgRender(){
     <div class="reorg-list">${lista}</div>
     <div class="reorg-actions"><button class="btn btn-p" onclick="reorgApply()">Aplicar no calendário e no cronograma</button></div>`;
 }
+// Todos os dias em que a mesma coisa ficou para trás (não só o primeiro): cada um fica vermelho no calendário.
+const falhasDe=(...ds)=>[...new Set(ds.flat().filter(Boolean))].sort();
 function reorgMove(plan){
   const ev=getCal();
-  plan.filter(x=>x.tipo==='cal').forEach(x=>{const arr=ev[x.from]||[];const i=arr.findIndex(y=>y.id===x.id);if(i<0)return;const task=arr.splice(i,1)[0];if(!arr.length)delete ev[x.from];(ev[x.to]=ev[x.to]||[]).push({...task,movedFrom:x.from,origFrom:task.origFrom||x.from});});
+  plan.filter(x=>x.tipo==='cal').forEach(x=>{const arr=ev[x.from]||[];const i=arr.findIndex(y=>y.id===x.id);if(i<0)return;const task=arr.splice(i,1)[0];if(!arr.length)delete ev[x.from];(ev[x.to]=ev[x.to]||[]).push({...task,movedFrom:x.from,origFrom:task.origFrom||x.from,falhas:falhasDe(task.falhas,task.origFrom,task.movedFrom,x.from)});});
   setCal(ev);
   const d=get();const now=new Date().toISOString();
-  plan.forEach(x=>{if(x.tipo==='cal')return;const t=d.topics.find(y=>y.id===x.id);if(!t)return;if(x.tipo==='aula'){if(!t.dataOrig)t.dataOrig=t.data;t.data=x.to;}else t.reag={k:x.k,date:x.to,orig:(t.reag&&t.reag.k===x.k&&t.reag.orig)||x.from||null};t.updatedAt=now;});
+  plan.forEach(x=>{if(x.tipo==='cal')return;const t=d.topics.find(y=>y.id===x.id);if(!t)return;if(x.tipo==='aula'){t.dataFalhas=falhasDe(t.dataFalhas,t.dataOrig,t.data);if(!t.dataOrig)t.dataOrig=t.data;t.data=x.to;}else{const rg=t.reag&&t.reag.k===x.k?t.reag:{};t.reag={k:x.k,date:x.to,orig:rg.orig||x.from||null,falhas:falhasDe(rg.falhas,rg.orig,x.from)};}t.updatedAt=now;});
   set(d);
   syncAllRevToCalendar();
 }
